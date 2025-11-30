@@ -129,7 +129,8 @@ function initStickyHeader() {
   const header = document.querySelector("header");
   const mainContent = document.querySelector("main");
 
-  if (!header || !mainContent) return;
+  // Skip if no header/main or if it's the simple header (handled by CSS)
+  if (!header || !mainContent || header.classList.contains("simple-header")) return;
 
   const headerHeight = header.offsetHeight;
   let isSticky = false;
