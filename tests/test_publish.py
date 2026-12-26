@@ -69,6 +69,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(entries[0]["excerpt"], 'A "quoted" excerpt')
         self.assertEqual(result.image_count, 1)
         self.assertIn("git commit -m 'Add article: A New Article'", output)
+        self.assertTrue(output.rstrip().endswith("git push"))
+
+    def test_inbox_exports_are_ignored_but_placeholder_is_not(self):
+        repository_root = Path(__file__).resolve().parents[1]
+        ignore_rules = (repository_root / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("inbox/*\n!inbox/.gitkeep", ignore_rules)
+        self.assertTrue((repository_root / "inbox" / ".gitkeep").is_file())
 
     def test_zip_input_and_chinese_title_requires_slug(self):
         archive_path = self.inbox / "notion.zip"

@@ -30,6 +30,8 @@ yarn-error.log*
 *.tmp
 *.temp
 .cache/
+inbox/*
+!inbox/.gitkeep
 
 # Environment Variables
 .env

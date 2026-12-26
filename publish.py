@@ -308,6 +308,7 @@ def publish(
         print("Next commands:")
         print(f"  git add {' '.join(shlex.quote(path) for path in result.git_paths)}")
         print(f"  git commit -m {shlex.quote(f'Add article: {title}')}")
+        print("  git push")
         return result
     finally:
         if temporary_directory is not None:
