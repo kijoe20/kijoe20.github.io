@@ -99,9 +99,20 @@ class PublishTests(unittest.TestCase):
 
         feed_bytes = (self.root / "feed.xml").read_bytes()
         feed = ET.fromstring(feed_bytes)
+        channel = feed.find("channel")
+        self.assertEqual(channel.findtext("title"), "KiToolkit")
+        self.assertEqual(channel.findtext("link"), "https://kijoe20.github.io/")
+        self.assertEqual(
+            channel.findtext("description"),
+            "Things Ki finds useful or interesting enough to preserve.",
+        )
+        items = channel.findall("item")
+        self.assertEqual(
+            [item.findtext("title") for item in items],
+            ["Research & Development", "Older"],
+        )
         item = next(
-            item for item in feed.findall("./channel/item")
-            if item.findtext("title") == "Research & Development"
+            item for item in items if item.findtext("title") == "Research & Development"
         )
         self.assertEqual(item.findtext("link"), article_url)
         self.assertEqual(item.findtext("pubDate"), "Sat, 07 Jun 2025 00:00:00 +0800")
@@ -125,7 +136,7 @@ class PublishTests(unittest.TestCase):
         warnings = io.StringIO()
 
         with contextlib.redirect_stderr(warnings):
-            self.run_publish(source)
+            self.run_publish(source, dry_run=True)
 
         self.assertIn("Warning: image large.png is 1.5 MB (>1 MB)", warnings.getvalue())
         self.assertNotIn("small.png", warnings.getvalue())
