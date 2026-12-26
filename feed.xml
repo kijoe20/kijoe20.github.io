@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0">
+  <channel>
+    <title>KiToolkit</title>
+    <link>https://kijoe20.github.io/</link>
+    <description>Things Ki finds useful or interesting enough to preserve.</description>
+    <item>
+      <title>Welcome to My Website</title>
+      <link>https://kijoe20.github.io/article.html?article=welcome</link>
+      <description>A warm welcome message to visitors of my personal website</description>
+      <pubDate>Wed, 15 Jan 2025 00:00:00 +0800</pubDate>
+    </item>
+  </channel>
+</rss>
