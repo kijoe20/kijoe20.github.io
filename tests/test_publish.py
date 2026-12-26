@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -71,6 +72,64 @@ class PublishTests(unittest.TestCase):
         self.assertIn("git commit -m 'Add article: A New Article'", output)
         self.assertTrue(output.rstrip().endswith("git push"))
 
+    def test_sitemap_and_feed_are_generated_with_escaped_article_data(self):
+        source = self.inbox / "escaped.md"
+        source.write_text(
+            "# Research & Development\n\nText about tools & ideas.",
+            encoding="utf-8",
+        )
+
+        result, output = self.run_publish(source, article_date="2025-06-07")
+
+        sitemap_bytes = (self.root / "sitemap.xml").read_bytes()
+        sitemap = ET.fromstring(sitemap_bytes)
+        sitemap_namespace = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        sitemap_urls = sitemap.findall("s:url", sitemap_namespace)
+        locations = [url.findtext("s:loc", namespaces=sitemap_namespace) for url in sitemap_urls]
+        article_url = "https://kijoe20.github.io/article.html?article=research-development"
+        self.assertIn("https://kijoe20.github.io/", locations)
+        self.assertIn("https://kijoe20.github.io/articles.html", locations)
+        article_sitemap_url = next(url for url in sitemap_urls if url.findtext(
+            "s:loc", namespaces=sitemap_namespace
+        ) == article_url)
+        self.assertEqual(
+            article_sitemap_url.findtext("s:lastmod", namespaces=sitemap_namespace),
+            "2025-06-07",
+        )
+
+        feed_bytes = (self.root / "feed.xml").read_bytes()
+        feed = ET.fromstring(feed_bytes)
+        item = next(
+            item for item in feed.findall("./channel/item")
+            if item.findtext("title") == "Research & Development"
+        )
+        self.assertEqual(item.findtext("link"), article_url)
+        self.assertEqual(item.findtext("pubDate"), "Sat, 07 Jun 2025 00:00:00 +0800")
+        self.assertEqual(item.findtext("description"), "Text about tools & ideas.")
+        self.assertIn(b"Research &amp; Development", feed_bytes)
+        self.assertIn(b"tools &amp; ideas.", feed_bytes)
+        self.assertIn("sitemap.xml", result.files_changed)
+        self.assertIn("feed.xml", result.files_changed)
+        self.assertIn("git add", output)
+        self.assertIn("sitemap.xml", output)
+        self.assertIn("feed.xml", output)
+
+    def test_large_images_warn_and_small_images_do_not(self):
+        (self.inbox / "small.png").write_bytes(b"small")
+        (self.inbox / "large.png").write_bytes(b"x" * 1_500_001)
+        source = self.inbox / "images.md"
+        source.write_text(
+            "# Image Sizes\n\n![small](small.png)\n\n![large](large.png)",
+            encoding="utf-8",
+        )
+        warnings = io.StringIO()
+
+        with contextlib.redirect_stderr(warnings):
+            self.run_publish(source)
+
+        self.assertIn("Warning: image large.png is 1.5 MB (>1 MB)", warnings.getvalue())
+        self.assertNotIn("small.png", warnings.getvalue())
+
     def test_inbox_exports_are_ignored_but_placeholder_is_not(self):
         repository_root = Path(__file__).resolve().parents[1]
         ignore_rules = (repository_root / ".gitignore").read_text(encoding="utf-8")
@@ -111,7 +170,11 @@ class PublishTests(unittest.TestCase):
 
         self.assertIn("not found", stderr.getvalue())
         self.assertIn("articles/preview.md", result.files_changed)
+        self.assertIn("sitemap.xml", result.files_changed)
+        self.assertIn("feed.xml", result.files_changed)
         self.assertFalse((self.root / "articles/preview.md").exists())
+        self.assertFalse((self.root / "sitemap.xml").exists())
+        self.assertFalse((self.root / "feed.xml").exists())
         self.assertEqual(
             json.loads((self.root / "articles/articles.json").read_text(encoding="utf-8"))[0][
                 "filename"

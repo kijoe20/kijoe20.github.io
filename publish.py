@@ -2,6 +2,8 @@
 """Prepare a Notion Markdown export for the site's article system."""
 
 import argparse
+from datetime import date, datetime, timedelta, timezone
+from email.utils import format_datetime
 import json
 import re
 import shlex
@@ -9,14 +11,16 @@ import shutil
 import stat
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent
+SITE_URL = "https://kijoe20.github.io"
+IMAGE_WARNING_THRESHOLD = 1_000_000
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()(<[^>]+>|[^)\s]+)(\))")
 SAFE_NAME = re.compile(r"[^a-z0-9]+")
 
@@ -179,6 +183,13 @@ def replace_images(
             used_names.add(filename)
             source_targets[source] = target
             copies.append((source, target))
+            size = source.stat().st_size
+            if size > IMAGE_WARNING_THRESHOLD:
+                print(
+                    f"Warning: image {source.name} is {size / 1_000_000:.1f} MB "
+                    "(>1 MB) — consider compressing before publishing.",
+                    file=sys.stderr,
+                )
         return f"{match.group(1)}images/{slug}/{target.name}{match.group(3)}"
 
     return IMAGE_LINK.sub(replace, body), copies
@@ -191,6 +202,51 @@ def write_if_changed(path: Path, content: bytes, dry_run: bool) -> bool:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
     return True
+
+
+def generate_sitemap_and_feed(entries: list[dict]) -> tuple[bytes, bytes]:
+    sitemap_namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    ET.register_namespace("", sitemap_namespace)
+    sitemap = ET.Element(f"{{{sitemap_namespace}}}urlset")
+
+    def add_sitemap_url(location: str, last_modified: str | None = None) -> None:
+        url = ET.SubElement(sitemap, f"{{{sitemap_namespace}}}url")
+        ET.SubElement(url, f"{{{sitemap_namespace}}}loc").text = location
+        if last_modified is not None:
+            ET.SubElement(url, f"{{{sitemap_namespace}}}lastmod").text = last_modified
+
+    add_sitemap_url(f"{SITE_URL}/")
+    add_sitemap_url(f"{SITE_URL}/articles.html")
+
+    rss = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(rss, "channel")
+    ET.SubElement(channel, "title").text = "KiToolkit"
+    ET.SubElement(channel, "link").text = f"{SITE_URL}/"
+    ET.SubElement(channel, "description").text = (
+        "Things Ki finds useful or interesting enough to preserve."
+    )
+
+    for entry in sorted(entries, key=lambda item: item["date"], reverse=True):
+        article_url = (
+            f"{SITE_URL}/article.html?article={quote(entry['filename'], safe='-._~')}"
+        )
+        add_sitemap_url(article_url, date.fromisoformat(entry["date"]).isoformat())
+
+        item = ET.SubElement(channel, "item")
+        ET.SubElement(item, "title").text = entry["title"]
+        ET.SubElement(item, "link").text = article_url
+        ET.SubElement(item, "description").text = entry["excerpt"]
+        published = datetime.strptime(entry["date"], "%Y-%m-%d").replace(
+            tzinfo=timezone(timedelta(hours=8))
+        )
+        ET.SubElement(item, "pubDate").text = format_datetime(published)
+
+    ET.indent(sitemap, space="  ")
+    ET.indent(rss, space="  ")
+    return (
+        ET.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
+        ET.tostring(rss, encoding="utf-8", xml_declaration=True) + b"\n",
+    )
 
 
 def publish(
@@ -282,6 +338,9 @@ def publish(
         )
         entries.sort(key=lambda entry: entry.get("date", ""), reverse=True)
         index_content = (json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        sitemap_content, feed_content = generate_sitemap_and_feed(entries)
+        sitemap_path = repo_root / "sitemap.xml"
+        feed_path = repo_root / "feed.xml"
 
         changed: list[str] = []
         git_paths = [article_path.relative_to(repo_root).as_posix()]
@@ -294,6 +353,16 @@ def publish(
         if write_if_changed(index_path, index_content, dry_run):
             changed.append(index_path.relative_to(repo_root).as_posix())
         git_paths.append(index_path.relative_to(repo_root).as_posix())
+        if write_if_changed(sitemap_path, sitemap_content, dry_run):
+            changed.append(sitemap_path.relative_to(repo_root).as_posix())
+        if write_if_changed(feed_path, feed_content, dry_run):
+            changed.append(feed_path.relative_to(repo_root).as_posix())
+        git_paths.extend(
+            [
+                sitemap_path.relative_to(repo_root).as_posix(),
+                feed_path.relative_to(repo_root).as_posix(),
+            ]
+        )
 
         result = PublishResult(slug, title, article_date, len(image_copies), changed, git_paths)
         print(f"Slug: {result.slug}")
